@@ -1,0 +1,136 @@
+# This YAML Automation Enables the Sonoff button to switch the lamp on/off, and rotate the colours using double press.
+# Long press will dim the lights using a helper boolean called "sengelampe_dimming" that needs to exist in HA first
+alias: Sengelampe knap
+description: Sonoff button controls Sengelampe
+triggers:
+  - trigger: state
+    entity_id: event.knap_button_2
+conditions:
+  - condition: template
+    value_template: '{{ trigger.to_state.state not in [''unknown'', ''unavailable''] }}'
+actions:
+  - choose:
+      - conditions:
+          - condition: state
+            entity_id: input_boolean.sengelampe_dimming
+            state: 'on'
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sengelampe_dimming
+      - conditions:
+          - condition: template
+            value_template: '{{ trigger.to_state.attributes.event_type == ''single_press'' }}'
+        sequence:
+          - if:
+              - condition: state
+                entity_id: light.sengelampe
+                state: 'on'
+            then:
+              - action: light.turn_off
+                target:
+                  entity_id: light.sengelampe
+            else:
+              - action: light.turn_on
+                target:
+                  entity_id: light.sengelampe
+                data:
+                  brightness_pct: 30
+                  hs_color:
+                    - 38
+                    - 100
+      - conditions:
+          - condition: template
+            value_template: '{{ trigger.to_state.attributes.event_type == ''multi_press'' }}'
+        sequence:
+          - if:
+              - condition: state
+                entity_id: light.sengelampe
+                state: 'off'
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: light.sengelampe
+                data:
+                  brightness_pct: 30
+                  hs_color:
+                    - 38
+                    - 100
+            else:
+              - variables:
+                  hues:
+                    - 38
+                    - 20
+                    - 0
+                    - 320
+                    - 280
+                    - 240
+                    - 180
+                    - 120
+                  cur: >-
+                    {{ (state_attr('light.sengelampe','hs_color') or [38,0])[0]
+                    }}
+                  idx: |-
+                    {% set ns = namespace(best=0, d=999) %} {% for h in hues %}
+                      {% set d = [ (h - cur) | abs, 360 - ((h - cur) | abs) ] | min %}
+                      {% if d < ns.d %}{% set ns.d = d %}{% set ns.best = loop.index0 %}{% endif %}
+                    {% endfor %}{{ ns.best }}
+                  nxt: '{{ (idx | int + 1) % hues | length }}'
+              - action: light.turn_on
+                target:
+                  entity_id: light.sengelampe
+                data:
+                  hs_color:
+                    - '{{ hues[nxt | int] }}'
+                    - 90
+      - conditions:
+          - condition: template
+            value_template: '{{ trigger.to_state.attributes.event_type == ''long_press_start'' }}'
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.sengelampe_dimming
+          - if:
+              - condition: state
+                entity_id: light.sengelampe
+                state: 'off'
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: light.sengelampe
+                data:
+                  brightness_pct: 5
+                  hs_color:
+                    - 38
+                    - 100
+          - variables:
+              pct0: >-
+                {{ ((state_attr('light.sengelampe','brightness') | default(26) |
+                int) / 2.55) | round }}
+              k0: '{{ [[(pct0 | int / 10) | round, 0] | max, 10] | min }}'
+          - repeat:
+              while:
+                - condition: state
+                  entity_id: input_boolean.sengelampe_dimming
+                  state: 'on'
+                - condition: template
+                  value_template: '{{ repeat.index <= 240 }}'
+              sequence:
+                - variables:
+                    k: '{{ (k0 | int + repeat.index) % 20 }}'
+                    pct: >-
+                      {{ [10 * (k | int if k | int <= 10 else 20 - k | int), 1]
+                      | max }}
+                - action: light.turn_on
+                  target:
+                    entity_id: light.sengelampe
+                  data:
+                    brightness_pct: '{{ pct }}'
+                    transition: 0.2
+                - delay:
+                    milliseconds: 250
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sengelampe_dimming
+mode: parallel
+max: 10
